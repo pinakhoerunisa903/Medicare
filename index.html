@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#173f5f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
 <title>MEDICARE — Pengingat Obat & Kepatuhan</title>
 <style>
 :root{--navy:#173f5f;--blue:#287ca8;--blue2:#eaf4f9;--ink:#203746;--muted:#718492;--line:#e5edf1;--bg:#f3f7f9;--green:#21845c;--greenbg:#e8f5ee;--red:#b94c50;--redbg:#fff0ef;--amber:#98702a;--amberbg:#fff5df;--white:#fff;--shadow:0 16px 45px #173f5f12}
@@ -74,7 +76,13 @@
   </section>
   <section id="settings" class="hidden">
     <div class="sectionhead"><div><h3>Pengaturan prototipe</h3><small>Atur preferensi simulasi dan data demonstrasi.</small></div></div>
-    <div class="grid two"><div class="panel"><h3>Profil pengguna</h3><div class="field" style="margin-top:14px"><label>Nama tampilan (dummy)</label><input id="profileName" value="Pasien 001"></div><button class="btn primary" onclick="saveProfile()">Simpan profil</button><hr style="border:0;border-top:1px solid var(--line);margin:20px 0"><h3>Pengingat simulasi</h3><p class="sub">Tampilkan notifikasi di halaman saat waktu jadwal obat tiba.</p><label style="display:flex;align-items:center;gap:9px;margin-top:12px"><input type="checkbox" id="reminderToggle" checked onchange="toggleReminders()"> Aktifkan pengingat dalam aplikasi</label><button class="btn outline tiny" style="margin-top:12px" onclick="testReminder()">Uji pengingat</button></div><div class="panel"><h3>Pengelolaan data demonstrasi</h3><p class="sub">Data disimpan secara lokal di browser perangkat ini. Tidak dikirim ke server.</p><button class="btn outline" style="margin-top:14px" onclick="resetStatuses()">↻ Reset status hari ini</button><button class="btn danger" style="margin:9px 0 0" onclick="resetAll()">Hapus data demo & kembali ke awal</button><div class="note">Gunakan hanya data fiktif. Jangan masukkan nama lengkap, nomor telepon, rekam medis, atau informasi pribadi pasien sebenarnya.</div></div></div>
+    <div class="grid two"><div class="panel"><h3>Profil pengguna</h3><div class="field" style="margin-top:14px"><label>Nama tampilan (dummy)</label><input id="profileName" value="Pasien 001"></div><button class="btn primary" onclick="saveProfile()">Simpan profil</button><hr style="border:0;border-top:1px solid var(--line);margin:20px 0"><h3>Pengingat simulasi</h3><p class="sub">Tampilkan notifikasi di halaman saat waktu jadwal obat tiba.</p><label style="display:flex;align-items:center;gap:9px;margin-top:12px"><input type="checkbox" id="reminderToggle" checked onchange="toggleReminders()"> Aktifkan pengingat dalam aplikasi</label><button class="btn outline tiny" style="margin-top:12px" onclick="testReminder()">Uji pengingat</button>
+<div style="margin-top:14px;padding:13px;background:#f7fafb;border:1px solid var(--line);border-radius:11px">
+  <b style="color:var(--navy)">Alarm Android</b>
+  <p class="sub" style="margin:5px 0 10px">Izinkan notifikasi dan aktifkan suara saat MEDICARE sedang berjalan.</p>
+  <button class="btn primary" type="button" onclick="enableAlarm()">Aktifkan alarm & notifikasi</button>
+  <div id="alarmPermissionStatus" class="sub" style="margin-top:8px">Status izin notifikasi belum diperiksa.</div>
+</div></div><div class="panel"><h3>Pengelolaan data demonstrasi</h3><p class="sub">Data disimpan secara lokal di browser perangkat ini. Tidak dikirim ke server.</p><button class="btn outline" style="margin-top:14px" onclick="resetStatuses()">↻ Reset status hari ini</button><button class="btn danger" style="margin:9px 0 0" onclick="resetAll()">Hapus data demo & kembali ke awal</button><div class="note">Gunakan hanya data fiktif. Jangan masukkan nama lengkap, nomor telepon, rekam medis, atau informasi pribadi pasien sebenarnya.</div></div></div>
   </section>
 </main>
 </div>
@@ -114,12 +122,82 @@ function deleteMed(id){let m=data.meds.find(x=>x.id===id);if(!m||!confirm(`Hapus
 function saveFollowup(){data.followup=document.getElementById('followNote').value.trim();persist();renderPharmacist();toast('Catatan tindak lanjut tersimpan.')}
 function saveProfile(){data.name=document.getElementById('profileName').value.trim()||'Pasien 001';persist();render();toast('Profil simulasi diperbarui.')}
 function toggleReminders(){data.reminders=document.getElementById('reminderToggle').checked;persist();toast(data.reminders?'Pengingat dalam aplikasi diaktifkan.':'Pengingat dalam aplikasi dinonaktifkan.')}
-function testReminder(){if(!data.reminders){toast('Aktifkan pengingat terlebih dahulu.');return}toast('Pengingat simulasi: saatnya memeriksa jadwal obat Anda.')}
+let alarmAudio=null;
+let alarmUnlocked=false;
+const firedKey='medicare_alarm_fired_v1';
+function getFired(){try{return JSON.parse(localStorage.getItem(firedKey)||'{}')}catch(e){return {}}}
+function setFired(x){localStorage.setItem(firedKey,JSON.stringify(x))}
+async function unlockAlarmAudio(){
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return false;
+    if(!alarmAudio) alarmAudio=new AC();
+    if(alarmAudio.state==='suspended') await alarmAudio.resume();
+    alarmUnlocked=alarmAudio.state==='running';
+    return alarmUnlocked;
+  }catch(e){return false}
+}
+function playAlarm(){
+  if(!alarmUnlocked||!alarmAudio)return;
+  try{
+    const now=alarmAudio.currentTime;
+    [0,0.42,0.84].forEach((offset)=>{
+      const osc=alarmAudio.createOscillator(), gain=alarmAudio.createGain();
+      osc.type='sine'; osc.frequency.value=880;
+      gain.gain.setValueAtTime(0.0001,now+offset);
+      gain.gain.exponentialRampToValueAtTime(0.22,now+offset+0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001,now+offset+0.25);
+      osc.connect(gain);gain.connect(alarmAudio.destination);
+      osc.start(now+offset);osc.stop(now+offset+0.27);
+    });
+  }catch(e){}
+}
+async function enableAlarm(){
+  const audioOK=await unlockAlarmAudio();
+  let permission='unsupported';
+  if('Notification' in window){
+    try{permission=Notification.permission==='default'?await Notification.requestPermission():Notification.permission}catch(e){permission='denied'}
+  }
+  const el=document.getElementById('alarmPermissionStatus');
+  el.textContent='Suara: '+(audioOK?'siap':'belum aktif')+' · Notifikasi: '+permission+'.';
+  if(audioOK) playAlarm();
+  if(permission==='granted') toast('Izin notifikasi aktif. MEDICARE siap mengirim pengingat saat halaman berjalan.');
+  else toast('Aktifkan izin notifikasi MEDICARE melalui pengaturan situs di Chrome Android.');
+}
+function showMedicineNotification(m){
+  if('Notification' in window && Notification.permission==='granted'){
+    try{
+      const n=new Notification('Waktunya minum obat', {body:m.name+' · '+m.dose, tag:'medicare-'+m.id, icon:'icons/icon-192.png', vibrate:[250,150,250]});
+      n.onclick=()=>{window.focus();n.close()};
+    }catch(e){}
+  }
+  if(navigator.vibrate) navigator.vibrate([250,150,250]);
+}
+function testReminder(){
+  if(!data.reminders){toast('Aktifkan pengingat terlebih dahulu.');return}
+  playAlarm();
+  showMedicineNotification({id:'test',name:'Uji pengingat MEDICARE',dose:'Ini hanya notifikasi percobaan.'});
+  toast('Uji pengingat dijalankan. Periksa suara dan notifikasi HP.');
+}
 function resetStatuses(){if(!confirm('Kembalikan semua status jadwal hari ini menjadi belum dicatat?'))return;data.statuses={};data.logs=[];persist();render();toast('Status hari ini berhasil direset.')}
 function resetAll(){if(!confirm('Hapus seluruh data demo lokal dan kembalikan ke data awal?'))return;data=seed();persist();render();toast('Data demonstrasi dikembalikan ke awal.')}
 function exportCSV(){let rows=[['Tanggal','Pasien Dummy','Nama Obat','Dosis','Waktu','Status'],...data.meds.map(m=>[today(),data.name,m.name,m.dose,m.time,labels[status(m.id)]])];let csv=rows.map(r=>r.map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(',')).join('\n');let blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='laporan-kepatuhan-medicare.csv';a.click();URL.revokeObjectURL(url);toast('Laporan CSV berhasil disiapkan.')}
-function reminderCheck(){if(!data.reminders||document.hidden)return;let now=new Date(),hm=now.toTimeString().slice(0,5);let due=data.meds.filter(m=>m.time===hm&&status(m.id)==='pending');if(due.length)toast('Pengingat jadwal: '+due.map(m=>m.name).join(', ')+'. Periksa jadwal obat Anda.')}
-setInterval(reminderCheck,30000);
+function reminderCheck(){
+  if(!data.reminders)return;
+  const now=new Date(),hm=now.toTimeString().slice(0,5),day=today();
+  const fired=getFired();
+  const due=data.meds.filter(m=>m.time===hm&&status(m.id)==='pending'&&!fired[day+'_'+m.id]);
+  if(!due.length)return;
+  due.forEach(m=>{fired[day+'_'+m.id]=true;showMedicineNotification(m)});
+  setFired(fired);
+  playAlarm();
+  toast('Waktunya minum obat: '+due.map(m=>m.name).join(', '));
+}
+setInterval(reminderCheck,15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)reminderCheck()});
+if('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+}
 document.getElementById('medModal').addEventListener('click',e=>{if(e.target.id==='medModal')closeMedModal()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMedModal()});
 if(data.role==='patient'){document.getElementById('loginScreen').classList.add('hidden');document.getElementById('appScreen').classList.remove('hidden')}else{document.getElementById('appScreen').classList.add('hidden');document.getElementById('loginScreen').classList.remove('hidden')}
